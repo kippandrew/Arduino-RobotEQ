@@ -99,7 +99,7 @@ int RobotEQ::queryFirmware(char* buf, size_t bufSize) {
     // Query: ?FID
     // Response: FID=<firmware>
     memset(buf, NULL, bufSize);
-    return this->sendQuery("?FID\r", (uint8_t*)buf, 100);
+    return this->sendQuery("?FID\r", (uint8_t*)buf, bufSize);
     // TODO: Parse response 
 }
 
@@ -115,7 +115,7 @@ int RobotEQ::queryMotorPower(uint8_t ch) {
     sprintf(command, "?M %i\r", ch);
 
     // Send Query
-    if ((res = this->sendQuery("?BA\r", (uint8_t*)buffer, ROBOTEQ_BUFFER_SIZE)) < 0) 
+    if ((res = this->sendQuery(command, (uint8_t*)buffer, ROBOTEQ_BUFFER_SIZE)) < 0) 
         return res;
     if (res < 4)
         return ROBOTEQ_BAD_RESPONSE;
@@ -250,7 +250,7 @@ int RobotEQ::getEncoderPulsePerRotation(uint8_t ch) {
 
 int RobotEQ::setMotorAmpLimit(uint8_t ch, uint16_t a){
     char command[ROBOTEQ_COMMAND_BUFFER_SIZE];
-    sprintf(command, "^ALIM %i %i", ch, a);
+    sprintf(command, "^ALIM %i %i\r", ch, a);
     return this->sendCommand(command);
 }
 
@@ -298,7 +298,8 @@ int RobotEQ::sendCommand(const char *command, size_t commandSize) {
 
 #ifdef ROBOTEQ_DEBUG
     char tmpBuf[ROBOTEQ_BUFFER_SIZE] = {0};
-    memcpy(&tmpBuf, (void*)buffer, res);
+    size_t copyLen = (size_t)res < sizeof(tmpBuf) - 1 ? (size_t)res : sizeof(tmpBuf) - 1;
+    memcpy(&tmpBuf, (void*)buffer, copyLen);
     Log.Debug("RobotEQ: sendCommand() response: \"%s\", len: %d"CR, chomp(tmpBuf), res);
 #endif
 
@@ -335,27 +336,34 @@ int RobotEQ::sendQuery(const char *query, size_t querySize, uint8_t *buf, size_t
     int res = this->readResponse(buf, bufSize);
 
 #ifdef ROBOTEQ_DEBUG
-    char tmpBuf[ROBOTEQ_BUFFER_SIZE] = {0};
-    memcpy(&tmpBuf, (void*)buf, res);
-    Log.Debug("RobotEQ: sendQuery() len: %d, response: \"%s\""CR, res, chomp(tmpBuf));
+    if (res > 0) {
+        char tmpBuf[ROBOTEQ_BUFFER_SIZE] = {0};
+        size_t copyLen = (size_t)res < sizeof(tmpBuf) - 1 ? (size_t)res : sizeof(tmpBuf) - 1;
+        memcpy(&tmpBuf, (void*)buf, copyLen);
+        Log.Debug("RobotEQ: sendQuery() len: %d, response: \"%s\""CR, res, chomp(tmpBuf));
+    }
 #endif
 
     return res;
 }
 
 int RobotEQ::readResponse(uint8_t *buf, size_t bufferSize) {
+    if (bufferSize < 2) {
+        return ROBOTEQ_BUFFER_OVER;
+    }
     uint8_t inByte;
     size_t index = 0;
     uint32_t startTime = millis();  
     while (millis() - startTime < this->m_Timeout) {
         if (m_Serial->available() > 0) {
             inByte = m_Serial->read();
-            buf[index++] = inByte;
-            if (index > bufferSize) {
+            if (index >= bufferSize - 1) {
                 // out of buffer space
                 return ROBOTEQ_BUFFER_OVER;
             }
+            buf[index++] = inByte;
             if (inByte == 0x0D) {
+                buf[index] = '\0';
                 return index;
             }
         }
